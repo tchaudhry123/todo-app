@@ -1,16 +1,20 @@
-export type Todo = {
+export type Plant = {
   id: number;
-  title: string;
-  completed: boolean;
+  name: string;
+  species: string;
+  wateringIntervalDays: number;
+  lastWateredAt: string | null;
+  notes: string;
   createdAt: string;
+  nextWateringDueAt: string | null;
 };
 
-export type TodoFilter = 'all' | 'active' | 'completed';
+export type PlantFilter = 'all' | 'due' | 'upcoming';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-export async function fetchTodos(filter: TodoFilter): Promise<Todo[]> {
-  const url = new URL('/todos', API_URL);
+export async function fetchPlants(filter: PlantFilter): Promise<Plant[]> {
+  const url = new URL('/plants', API_URL);
   if (filter && filter !== 'all') {
     url.searchParams.set('filter', filter);
   }
@@ -19,18 +23,28 @@ export async function fetchTodos(filter: TodoFilter): Promise<Todo[]> {
   return response.json();
 }
 
-export async function createTodo(title: string): Promise<Todo> {
-  const response = await fetch(`${API_URL}/todos`, {
+export type CreatePlantPayload = {
+  name: string;
+  species: string;
+  wateringIntervalDays: number;
+  lastWateredAt: string | null;
+  notes: string;
+};
+
+export type UpdatePlantPayload = Partial<CreatePlantPayload>;
+
+export async function createPlant(payload: CreatePlantPayload): Promise<Plant> {
+  const response = await fetch(`${API_URL}/plants`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title })
+    body: JSON.stringify(payload)
   });
   await ensureOk(response);
   return response.json();
 }
 
-export async function updateTodo(id: number, payload: Partial<Pick<Todo, 'title' | 'completed'>>): Promise<Todo> {
-  const response = await fetch(`${API_URL}/todos/${id}`, {
+export async function updatePlant(id: number, payload: UpdatePlantPayload): Promise<Plant> {
+  const response = await fetch(`${API_URL}/plants/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -39,8 +53,8 @@ export async function updateTodo(id: number, payload: Partial<Pick<Todo, 'title'
   return response.json();
 }
 
-export async function deleteTodo(id: number): Promise<void> {
-  const response = await fetch(`${API_URL}/todos/${id}`, { method: 'DELETE' });
+export async function deletePlant(id: number): Promise<void> {
+  const response = await fetch(`${API_URL}/plants/${id}`, { method: 'DELETE' });
   await ensureOk(response);
 }
 

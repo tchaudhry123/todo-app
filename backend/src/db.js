@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const defaultDbPath = path.resolve(__dirname, '..', 'data', 'todos.sqlite');
+const defaultDbPath = path.resolve(__dirname, '..', 'data', 'plants.sqlite');
 const configuredPath = process.env.DATABASE_PATH
   ? path.resolve(__dirname, '..', process.env.DATABASE_PATH)
   : defaultDbPath;
@@ -35,10 +35,13 @@ async function getDatabase() {
 
       const db = fileBuffer ? new SQL.Database(fileBuffer) : new SQL.Database();
       db.run(`
-        CREATE TABLE IF NOT EXISTS todos (
+        CREATE TABLE IF NOT EXISTS plants (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          title TEXT NOT NULL,
-          completed INTEGER NOT NULL DEFAULT 0,
+          name TEXT NOT NULL,
+          species TEXT NOT NULL,
+          watering_interval_days INTEGER NOT NULL,
+          last_watered_at TEXT,
+          notes TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
       `);
@@ -55,72 +58,136 @@ async function persistDatabase(db) {
   await fs.writeFile(configuredPath, Buffer.from(data));
 }
 
-export async function listTodos({ filter }) {
+export async function listPlants({ filter }) {
   const db = await getDatabase();
-  let query = 'SELECT id, title, completed, created_at FROM todos';
-  if (filter === 'active') {
-    query += ' WHERE completed = 0';
-  } else if (filter === 'completed') {
-    query += ' WHERE completed = 1';
+  let query = `
+    SELECT
+      id,
+      name,
+      species,
+      watering_interval_days,
+      last_watered_at,
+      notes,
+      created_at
+    FROM plants
+  `;
+  if (filter === 'due') {
+    query += `
+      WHERE
+        last_watered_at IS NULL
+        OR datetime(last_watered_at, '+' || watering_interval_days || ' days') <= datetime('now')
+    `;
+  } else if (filter === 'upcoming') {
+    query += `
+      WHERE
+        last_watered_at IS NOT NULL
+        AND datetime(last_watered_at, '+' || watering_interval_days || ' days') > datetime('now')
+    `;
   }
   query += ' ORDER BY created_at DESC, id DESC';
 
   const statement = db.prepare(query);
-  const todos = [];
+  const plants = [];
   while (statement.step()) {
-    todos.push(mapRow(statement.getAsObject()));
+    plants.push(mapRow(statement.getAsObject()));
   }
   statement.free();
-  return todos;
+  return plants;
 }
 
-export async function createTodo({ title }) {
+export async function createPlant({
+  name,
+  species,
+  wateringIntervalDays,
+  lastWateredAt,
+  notes
+}) {
   const db = await getDatabase();
-  db.run('INSERT INTO todos (title, completed) VALUES (?, 0)', [title]);
+  db.run(
+    `
+      INSERT INTO plants (
+        name,
+        species,
+        watering_interval_days,
+        last_watered_at,
+        notes
+      )
+      VALUES (?, ?, ?, ?, ?)
+    `,
+    [name, species, wateringIntervalDays, lastWateredAt, notes]
+  );
   const idResult = db.exec('SELECT last_insert_rowid() AS id');
   await persistDatabase(db);
   const id = idResult[0]?.values?.[0]?.[0];
-  return id ? getTodo(id) : null;
+  return id ? getPlant(id) : null;
 }
 
-export async function getTodo(id) {
+export async function getPlant(id) {
   const db = await getDatabase();
   const statement = db.prepare(
-    'SELECT id, title, completed, created_at FROM todos WHERE id = ?'
+    `
+      SELECT
+        id,
+        name,
+        species,
+        watering_interval_days,
+        last_watered_at,
+        notes,
+        created_at
+      FROM plants
+      WHERE id = ?
+    `
   );
   statement.bind([id]);
-  const todo = statement.step() ? mapRow(statement.getAsObject()) : null;
+  const plant = statement.step() ? mapRow(statement.getAsObject()) : null;
   statement.free();
-  return todo;
+  return plant;
 }
 
-export async function updateTodo(id, { title, completed }) {
-  const existing = await getTodo(id);
+export async function updatePlant(id, updates) {
+  const existing = await getPlant(id);
   if (!existing) {
     return null;
   }
 
   const db = await getDatabase();
-  const nextTitle = typeof title === 'string' && title.length ? title : existing.title;
-  const nextCompleted =
-    typeof completed === 'boolean' ? (completed ? 1 : 0) : existing.completed ? 1 : 0;
+  const nextName =
+    typeof updates.name === 'string' && updates.name.length ? updates.name : existing.name;
+  const nextSpecies =
+    typeof updates.species === 'string' && updates.species.length ? updates.species : existing.species;
+  const nextWateringIntervalDays = Number.isInteger(updates.wateringIntervalDays)
+    ? updates.wateringIntervalDays
+    : existing.wateringIntervalDays;
+  const nextLastWateredAt =
+    typeof updates.lastWateredAt === 'string' || updates.lastWateredAt === null
+      ? updates.lastWateredAt
+      : existing.lastWateredAt;
+  const nextNotes = typeof updates.notes === 'string' ? updates.notes : existing.notes;
 
-  db.run('UPDATE todos SET title = ?, completed = ? WHERE id = ?', [
-    nextTitle,
-    nextCompleted,
-    id
-  ]);
+  db.run(
+    `
+      UPDATE plants
+      SET
+        name = ?,
+        species = ?,
+        watering_interval_days = ?,
+        last_watered_at = ?,
+        notes = ?
+      WHERE id = ?
+    `,
+    [nextName, nextSpecies, nextWateringIntervalDays, nextLastWateredAt, nextNotes, id]
+  );
 
   if (db.getRowsModified() > 0) {
     await persistDatabase(db);
   }
 
-  return getTodo(id);
+  return getPlant(id);
 }
 
-export async function deleteTodo(id) {
+export async function deletePlant(id) {
   const db = await getDatabase();
-  db.run('DELETE FROM todos WHERE id = ?', [id]);
+  db.run('DELETE FROM plants WHERE id = ?', [id]);
   const removed = db.getRowsModified() > 0;
   if (removed) {
     await persistDatabase(db);
@@ -130,7 +197,19 @@ export async function deleteTodo(id) {
 
 const mapRow = (row) => ({
   id: row.id,
-  title: row.title,
-  completed: Boolean(row.completed),
-  createdAt: row.created_at
+  name: row.name,
+  species: row.species,
+  wateringIntervalDays: row.watering_interval_days,
+  lastWateredAt: row.last_watered_at,
+  notes: row.notes,
+  createdAt: row.created_at,
+  nextWateringDueAt: nextWateringDueAt(row.last_watered_at, row.watering_interval_days)
 });
+
+function nextWateringDueAt(lastWateredAt, wateringIntervalDays) {
+  if (!lastWateredAt) return null;
+  const last = new Date(lastWateredAt);
+  if (Number.isNaN(last.getTime())) return null;
+  last.setDate(last.getDate() + Number(wateringIntervalDays));
+  return last.toISOString();
+}

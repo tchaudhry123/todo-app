@@ -1,9 +1,9 @@
 :root {
-  font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: 'Nunito', 'Avenir Next', 'Segoe UI', sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  color: #1f2933;
-  background-color: #f3f4f6;
+  color: #1f3428;
+  background-color: #f5f9f3;
 }
 
 * {

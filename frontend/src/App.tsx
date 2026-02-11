@@ -1,121 +1,203 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import './App.css';
-import type { Todo, TodoFilter } from './api';
-import { createTodo, deleteTodo, fetchTodos, updateTodo } from './api';
+import type { Plant, PlantFilter } from './api';
+import { createPlant, deletePlant, fetchPlants, updatePlant } from './api';
 
-const FILTER_OPTIONS: { label: string; value: TodoFilter }[] = [
+type PlantDraft = {
+  name: string;
+  species: string;
+  wateringIntervalDays: string;
+  lastWateredAt: string;
+  notes: string;
+};
+
+const FILTER_OPTIONS: { label: string; value: PlantFilter }[] = [
   { label: 'All', value: 'all' },
-  { label: 'Active', value: 'active' },
-  { label: 'Completed', value: 'completed' }
+  { label: 'Due', value: 'due' },
+  { label: 'Upcoming', value: 'upcoming' }
 ];
 
+const emptyDraft: PlantDraft = {
+  name: '',
+  species: '',
+  wateringIntervalDays: '7',
+  lastWateredAt: '',
+  notes: ''
+};
+
 function App() {
-  const [todos, setTodos] = useState<Todo[]>([]);
-  const [filter, setFilter] = useState<TodoFilter>('all');
-  const [newTodo, setNewTodo] = useState('');
+  const [plants, setPlants] = useState<Plant[]>([]);
+  const [filter, setFilter] = useState<PlantFilter>('all');
+  const [newPlant, setNewPlant] = useState<PlantDraft>(emptyDraft);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editingTitle, setEditingTitle] = useState('');
+  const [editingPlant, setEditingPlant] = useState<PlantDraft>(emptyDraft);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTodos = useCallback(async () => {
+  const loadPlants = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await fetchTodos(filter);
-      setTodos(data);
+      const data = await fetchPlants(filter);
+      setPlants(data);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load todos');
+      setError(err instanceof Error ? err.message : 'Failed to load plants');
     } finally {
       setLoading(false);
     }
   }, [filter]);
 
   useEffect(() => {
-    loadTodos();
-  }, [loadTodos]);
+    loadPlants();
+  }, [loadPlants]);
 
-  const activeCount = useMemo(() => todos.filter((todo) => !todo.completed).length, [todos]);
+  const dueNowCount = useMemo(() => plants.filter((plant) => isDueNow(plant)).length, [plants]);
+  const upcomingCount = useMemo(() => plants.length - dueNowCount, [plants, dueNowCount]);
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleCreatePlant = async (event: FormEvent) => {
     event.preventDefault();
-    const title = newTodo.trim();
-    if (!title) return;
+
+    const parsed = validateDraft(newPlant);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+
     try {
-      await createTodo(title);
-      setNewTodo('');
+      await createPlant(parsed.value);
+      setNewPlant(emptyDraft);
       setError(null);
-      await loadTodos();
+      await loadPlants();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add todo');
+      setError(err instanceof Error ? err.message : 'Failed to add plant');
     }
   };
 
-  const handleToggle = async (todo: Todo) => {
-    try {
-      await updateTodo(todo.id, { completed: !todo.completed });
-      setError(null);
-      await loadTodos();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update todo');
-    }
-  };
-
-  const startEditing = (todo: Todo) => {
-    setEditingId(todo.id);
-    setEditingTitle(todo.title);
+  const startEditing = (plant: Plant) => {
+    setEditingId(plant.id);
+    setEditingPlant({
+      name: plant.name,
+      species: plant.species,
+      wateringIntervalDays: String(plant.wateringIntervalDays),
+      lastWateredAt: toDateInputValue(plant.lastWateredAt),
+      notes: plant.notes
+    });
   };
 
   const cancelEditing = () => {
     setEditingId(null);
-    setEditingTitle('');
+    setEditingPlant(emptyDraft);
   };
 
-  const handleEditSubmit = async (todo: Todo) => {
-    const title = editingTitle.trim();
-    if (!title) {
-      setError('Title cannot be empty');
+  const saveEdit = async (id: number) => {
+    const parsed = validateDraft(editingPlant);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
+
     try {
-      await updateTodo(todo.id, { title });
+      await updatePlant(id, parsed.value);
       setError(null);
       cancelEditing();
-      await loadTodos();
+      await loadPlants();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update todo');
+      setError(err instanceof Error ? err.message : 'Failed to update plant');
     }
   };
 
-  const handleDelete = async (todo: Todo) => {
+  const markWateredNow = async (plant: Plant) => {
     try {
-      await deleteTodo(todo.id);
+      await updatePlant(plant.id, { lastWateredAt: new Date().toISOString() });
       setError(null);
-      await loadTodos();
+      await loadPlants();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete todo');
+      setError(err instanceof Error ? err.message : 'Failed to update watering date');
+    }
+  };
+
+  const removePlant = async (plant: Plant) => {
+    try {
+      await deletePlant(plant.id);
+      setError(null);
+      await loadPlants();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete plant');
     }
   };
 
   return (
-    <div className="app">
-      <header className="app__header">
-        <h1>Todos</h1>
-      </header>
+    <div className="app-shell">
+      <main className="app">
+        <header className="app__header">
+          <h1>Plant Watering</h1>
+          <p>Track when each plant needs water and stay ahead of dry soil.</p>
+        </header>
 
-      <section className="app__controls">
-        <form className="todo-form" onSubmit={handleSubmit}>
-          <input
-            aria-label="Add new todo"
-            autoComplete="off"
-            placeholder="What needs to be done?"
-            value={newTodo}
-            onChange={(event) => setNewTodo(event.target.value)}
-          />
-          <button type="submit">Add</button>
-        </form>
+        <section className="summary">
+          <div className="summary__item">
+            <span className="summary__value">{plants.length}</span>
+            <span className="summary__label">Total</span>
+          </div>
+          <div className="summary__item summary__item--due">
+            <span className="summary__value">{dueNowCount}</span>
+            <span className="summary__label">Due</span>
+          </div>
+          <div className="summary__item">
+            <span className="summary__value">{upcomingCount}</span>
+            <span className="summary__label">Upcoming</span>
+          </div>
+        </section>
 
-        <div className="filters" role="radiogroup" aria-label="Filter todos">
+        <section className="card">
+          <h2>Add Plant</h2>
+          <form className="plant-form" onSubmit={handleCreatePlant}>
+            <input
+              aria-label="Plant name"
+              placeholder="Plant name (e.g., Snake Plant)"
+              value={newPlant.name}
+              onChange={(event) => setNewPlant((prev) => ({ ...prev, name: event.target.value }))}
+            />
+            <input
+              aria-label="Species"
+              placeholder="Species"
+              value={newPlant.species}
+              onChange={(event) => setNewPlant((prev) => ({ ...prev, species: event.target.value }))}
+            />
+            <div className="form-row">
+              <input
+                aria-label="Watering interval in days"
+                type="number"
+                min={1}
+                max={365}
+                placeholder="Interval (days)"
+                value={newPlant.wateringIntervalDays}
+                onChange={(event) =>
+                  setNewPlant((prev) => ({ ...prev, wateringIntervalDays: event.target.value }))
+                }
+              />
+              <input
+                aria-label="Last watered date"
+                type="date"
+                value={newPlant.lastWateredAt}
+                onChange={(event) =>
+                  setNewPlant((prev) => ({ ...prev, lastWateredAt: event.target.value }))
+                }
+              />
+            </div>
+            <textarea
+              aria-label="Notes"
+              placeholder="Notes (light, location, soil, etc.)"
+              rows={3}
+              value={newPlant.notes}
+              onChange={(event) => setNewPlant((prev) => ({ ...prev, notes: event.target.value }))}
+            />
+            <button type="submit">Add Plant</button>
+          </form>
+        </section>
+
+        <section className="filters" role="radiogroup" aria-label="Filter plants">
           {FILTER_OPTIONS.map((option) => (
             <button
               key={option.value}
@@ -126,75 +208,187 @@ function App() {
               {option.label}
             </button>
           ))}
-        </div>
-      </section>
+        </section>
 
-      <section className="app__status">
-        <span>{activeCount} active</span>
-        {loading && <span className="status status--loading">Loading...</span>}
-        {error && <span className="status status--error">{error}</span>}
-      </section>
+        <section className="status-row">
+          {loading && <span className="status status--loading">Loading...</span>}
+          {error && <span className="status status--error">{error}</span>}
+        </section>
 
-      <ul className="todo-list">
-        {todos.map((todo) => (
-          <li key={todo.id} className={todo.completed ? 'completed' : ''}>
-            <label className="todo-item">
-              <input
-                type="checkbox"
-                checked={todo.completed}
-                onChange={() => handleToggle(todo)}
-              />
+        <section className="plant-list">
+          {plants.map((plant) => {
+            const due = dueLabel(plant);
+            const isEditing = editingId === plant.id;
 
-              {editingId === todo.id ? (
-                <input
-                  className="todo-item__edit"
-                  value={editingTitle}
-                  onChange={(event) => setEditingTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      handleEditSubmit(todo);
-                    } else if (event.key === 'Escape') {
-                      cancelEditing();
-                    }
-                  }}
-                  autoFocus
-                />
-              ) : (
-                <span className="todo-item__title">{todo.title}</span>
-              )}
-            </label>
+            return (
+              <article key={plant.id} className="plant-card">
+                <div className="plant-card__top">
+                  <div>
+                    <h3>{plant.name}</h3>
+                    <p className="species">{plant.species}</p>
+                  </div>
+                  <span className={`badge badge--${due.tone}`}>{due.text}</span>
+                </div>
 
-            <div className="todo-item__actions">
-              {editingId === todo.id ? (
-                <>
-                  <button type="button" onClick={() => handleEditSubmit(todo)}>
-                    Save
-                  </button>
-                  <button type="button" onClick={cancelEditing}>
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" onClick={() => startEditing(todo)}>
-                    Edit
-                  </button>
-                  <button type="button" onClick={() => handleDelete(todo)}>
-                    Delete
-                  </button>
-                </>
-              )}
-            </div>
-          </li>
-        ))}
+                {isEditing ? (
+                  <div className="edit-form">
+                    <input
+                      value={editingPlant.name}
+                      onChange={(event) =>
+                        setEditingPlant((prev) => ({ ...prev, name: event.target.value }))
+                      }
+                    />
+                    <input
+                      value={editingPlant.species}
+                      onChange={(event) =>
+                        setEditingPlant((prev) => ({ ...prev, species: event.target.value }))
+                      }
+                    />
+                    <div className="form-row">
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={editingPlant.wateringIntervalDays}
+                        onChange={(event) =>
+                          setEditingPlant((prev) => ({
+                            ...prev,
+                            wateringIntervalDays: event.target.value
+                          }))
+                        }
+                      />
+                      <input
+                        type="date"
+                        value={editingPlant.lastWateredAt}
+                        onChange={(event) =>
+                          setEditingPlant((prev) => ({ ...prev, lastWateredAt: event.target.value }))
+                        }
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={editingPlant.notes}
+                      onChange={(event) =>
+                        setEditingPlant((prev) => ({ ...prev, notes: event.target.value }))
+                      }
+                    />
+                    <div className="actions">
+                      <button type="button" onClick={() => saveEdit(plant.id)}>
+                        Save
+                      </button>
+                      <button type="button" className="ghost" onClick={cancelEditing}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <ul className="plant-meta">
+                      <li>Every {plant.wateringIntervalDays} day(s)</li>
+                      <li>Last watered: {plant.lastWateredAt ? formatDate(plant.lastWateredAt) : 'Never'}</li>
+                      {plant.notes && <li>{plant.notes}</li>}
+                    </ul>
+                    <div className="actions">
+                      <button type="button" onClick={() => markWateredNow(plant)}>
+                        Watered Now
+                      </button>
+                      <button type="button" className="ghost" onClick={() => startEditing(plant)}>
+                        Edit
+                      </button>
+                      <button type="button" className="danger" onClick={() => removePlant(plant)}>
+                        Delete
+                      </button>
+                    </div>
+                  </>
+                )}
+              </article>
+            );
+          })}
 
-        {!loading && todos.length === 0 && (
-          <li className="empty-state">Nothing to show yet. Add your first todo!</li>
-        )}
-      </ul>
+          {!loading && plants.length === 0 && (
+            <article className="empty">
+              No plants in this view yet. Add your first plant above.
+            </article>
+          )}
+        </section>
+      </main>
     </div>
   );
 }
 
 export default App;
+
+function validateDraft(draft: PlantDraft):
+  | { ok: true; value: { name: string; species: string; wateringIntervalDays: number; lastWateredAt: string | null; notes: string } }
+  | { ok: false; error: string } {
+  const name = draft.name.trim();
+  if (!name) return { ok: false, error: 'Plant name is required' };
+
+  const species = draft.species.trim();
+  if (!species) return { ok: false, error: 'Species is required' };
+
+  const wateringIntervalDays = Number.parseInt(draft.wateringIntervalDays, 10);
+  if (!Number.isInteger(wateringIntervalDays) || wateringIntervalDays < 1 || wateringIntervalDays > 365) {
+    return { ok: false, error: 'Watering interval must be between 1 and 365 days' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      species,
+      wateringIntervalDays,
+      lastWateredAt: fromDateInputValue(draft.lastWateredAt),
+      notes: draft.notes.trim()
+    }
+  };
+}
+
+function fromDateInputValue(value: string): string | null {
+  if (!value) return null;
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function toDateInputValue(value: string | null): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString().slice(0, 10);
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function isDueNow(plant: Plant): boolean {
+  if (!plant.lastWateredAt) return true;
+  if (!plant.nextWateringDueAt) return true;
+  const dueDate = new Date(plant.nextWateringDueAt);
+  if (Number.isNaN(dueDate.getTime())) return true;
+  return dueDate.getTime() <= Date.now();
+}
+
+function dueLabel(plant: Plant): { text: string; tone: 'due' | 'soon' | 'ok' } {
+  if (!plant.lastWateredAt || !plant.nextWateringDueAt) {
+    return { text: 'Needs water', tone: 'due' };
+  }
+
+  const dueDate = new Date(plant.nextWateringDueAt);
+  if (Number.isNaN(dueDate.getTime())) {
+    return { text: 'Needs water', tone: 'due' };
+  }
+
+  const msPerDay = 1000 * 60 * 60 * 24;
+  const diffDays = Math.ceil((dueDate.getTime() - Date.now()) / msPerDay);
+
+  if (diffDays <= 0) {
+    return { text: diffDays < 0 ? `Overdue ${Math.abs(diffDays)}d` : 'Due today', tone: 'due' };
+  }
+  if (diffDays <= 2) {
+    return { text: `Due in ${diffDays}d`, tone: 'soon' };
+  }
+  return { text: `Due in ${diffDays}d`, tone: 'ok' };
+}
